@@ -56,6 +56,45 @@ for bad, msg in [("- tag: A\n  platform: light","platform"),("- tag: A\n  scale:
 assert tags.coerce_for_write(5.6, 3)==6 and tags.coerce_for_write(1, True) is True and tags.coerce_for_write(2, 1.0)==2.0
 assert cfgs[0].to_raw(52.3) - 523 < 1e-9
 
+# Energy dashboard readiness: classes inferred from unit, explicit values win
+e = tags.parse_tags("""
+- tag: F8:30
+  name: Solar Power
+  unit: W
+  energy: true
+- tag: F8:31
+  name: Battery Power
+  unit: kW
+  energy: Battery Charge
+  energy_reverse: Battery Discharge
+- tag: F8:24
+  name: SOC
+  unit: "%"
+  device_class: battery
+- tag: F8:40
+  unit: kWh
+- tag: N7:5
+  unit: gal
+  device_class: water
+- tag: N7:6
+  unit: V
+  state_class:
+- tag: N7:7
+""")
+assert (e[0].device_class, e[0].state_class, e[0].energy_name, e[0].energy_reverse_name) == ("power", "measurement", "Solar Power Energy", None)
+assert e[0].power_to_kw == 0.001 and e[1].power_to_kw == 1.0
+assert (e[1].energy_name, e[1].energy_reverse_name) == ("Battery Charge", "Battery Discharge")
+assert (e[2].device_class, e[2].state_class) == ("battery", "measurement")
+assert (e[3].device_class, e[3].state_class) == ("energy", "total_increasing")
+assert (e[4].device_class, e[4].state_class) == ("water", "total_increasing")
+assert e[5].state_class is None          # explicitly blanked
+assert (e[6].device_class, e[6].state_class) == (None, None)   # no unit -> untouched
+for bad, msg in [("- tag: A\n  unit: V\n  energy: true", "power unit"),
+                 ("- tag: A\n  unit: W\n  platform: switch\n  energy: true", "sensor or number"),
+                 ("- tag: A\n  unit: W\n  energy: 5", "true or a sensor name")]:
+    try: tags.parse_tags(bad); raise SystemExit(f"should fail: {bad}")
+    except tags.TagConfigError as err: assert msg in str(err), (msg, err)
+
 # client
 c = plc.PLCClient("logix","192.168.1.10")
 assert c.connect()["product_name"]=="5069-L330ERMS2"
