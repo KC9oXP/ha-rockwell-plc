@@ -88,11 +88,44 @@ Saving options reloads the integration.
   max: 212
 ```
 
-Allowed keys: `tag` (required), `name`, `platform`, `unit`, `scale`, `offset`, `precision`, `device_class`, `state_class`, `icon`, `min`, `max`, `step`, `mode`, `invert`, `press_value`, `release_value`, `pulse_ms`. Any other key, or a bad value, is rejected when you save, and the form shows why.
+Allowed keys: `tag` (required), `name`, `platform`, `unit`, `scale`, `offset`, `precision`, `device_class`, `state_class`, `icon`, `min`, `max`, `step`, `mode`, `invert`, `press_value`, `release_value`, `pulse_ms`, `energy`, `energy_reverse`. Any other key, or a bad value, is rejected when you save, and the form shows why.
 
 Writes match the data type of the value last read from the PLC: an INT/DINT target gets a rounded integer and a BOOL gets true/false. `scale` and `offset` are reversed on write, so a number entity shows engineering units and writes raw counts.
 
 A whole UDT or array read as a sensor shows no state and puts the full value in the entity's `value` attribute.
+
+## Energy dashboard
+
+The Energy dashboard only lists `sensor` entities that have the right `device_class` and `state_class`. To make that automatic, the integration fills in whatever you leave out:
+
+| You set | Filled in |
+|---|---|
+| `unit: W`, `kW` or `MW` | `device_class: power`, `state_class: measurement` |
+| `unit: Wh`, `kWh` or `MWh` | `device_class: energy`, `state_class: total_increasing` |
+| `device_class: water` or `gas` | `state_class: total_increasing` |
+| any other `unit` or `device_class` | `state_class: measurement` (gives long-term statistics) |
+
+Anything you set yourself is kept. To leave a key empty on purpose, write it with no value (`state_class:`).
+
+Most PLCs report power in watts but don't keep a kWh total, and every *energy* field in the dashboard needs a kWh total. Add `energy` to a power tag and the integration builds one for you: it integrates the power reading at every scan into a `kWh` / `total_increasing` sensor. That total survives restarts, and gaps longer than 5 scans (or 60 s, whichever is longer) are skipped instead of guessed. For a signed tag (+ charging, − discharging), `energy` totals the positive side and `energy_reverse` totals the negative side:
+
+```yaml
+- tag: F8:30
+  name: Solar Power
+  unit: W
+  energy: Solar Energy              # true = "<name> Energy"
+- tag: F8:31
+  name: Battery Power               # + charging, − discharging
+  unit: W
+  energy: Battery Energy In
+  energy_reverse: Battery Energy Out
+- tag: F8:24
+  name: Battery SOC
+  unit: "%"
+  device_class: battery
+```
+
+`energy` works on `sensor` and `number` tags that use a power unit. A writable `number` entity can't be picked in the Energy dashboard itself, but its `energy` sensors can. New sensors appear in the dashboard pickers after the first 5-minute statistics run.
 
 ## Services
 

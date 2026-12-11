@@ -19,7 +19,15 @@ _KNOWN_KEYS = {
     "tag", "name", "platform", "unit", "scale", "offset", "precision",
     "device_class", "state_class", "icon", "min", "max", "step", "mode",
     "invert", "press_value", "release_value", "pulse_ms",
+    "energy", "energy_reverse",
 }
+
+# Power units we can integrate into kWh, with the factor to convert to kW.
+POWER_TO_KW = {"W": 0.001, "kW": 1.0, "MW": 1000.0}
+ENERGY_UNITS = {"Wh", "kWh", "MWh"}
+
+# Device classes that are running totals (Energy dashboard needs total/total_increasing).
+TOTAL_DEVICE_CLASSES = {"energy", "gas", "water"}
 
 
 class TagConfigError(ValueError):
@@ -48,6 +56,13 @@ class TagConfig:
     press_value: Any = True
     release_value: Any = False
     pulse_ms: int = 500
+    energy_name: str | None = None
+    energy_reverse_name: str | None = None
+
+    @property
+    def power_to_kw(self) -> float | None:
+        """Factor to convert this tag's value to kW, or None if it isn't a power unit."""
+        return POWER_TO_KW.get(self.unit) if self.unit else None
 
     @property
     def key(self) -> str:
@@ -78,6 +93,53 @@ def _num(item: dict, key: str, default: float, idx: int) -> float:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         raise TagConfigError(f"entry {idx} ({item.get('tag')}): '{key}' must be a number")
     return float(val)
+
+
+def _infer_classes(
+    unit: str | None,
+    device_class: Any,
+    state_class: Any,
+    *,
+    device_class_given: bool,
+    state_class_given: bool,
+) -> tuple[str | None, str | None]:
+    """Fill in device_class / state_class so numeric tags get long-term statistics.
+
+    Only fills keys that are absent. Writing a key with no value (``state_class:``)
+    or ``none`` keeps it empty on purpose.
+    """
+    def clean(val: Any) -> str | None:
+        if val is None:
+            return None
+        text = str(val).strip().lower()
+        return None if text in ("", "none", "null") else text
+
+    device_class = clean(device_class)
+    state_class = clean(state_class)
+
+    if not device_class_given:
+        if unit in POWER_TO_KW:
+            device_class = "power"
+        elif unit in ENERGY_UNITS:
+            device_class = "energy"
+
+    if not state_class_given:
+        if device_class in TOTAL_DEVICE_CLASSES:
+            state_class = "total_increasing"
+        elif device_class or unit:
+            state_class = "measurement"
+    return device_class, state_class
+
+
+def _energy_name(item: dict, key: str, default: str, idx: int, tag: str) -> str | None:
+    val = item.get(key)
+    if val is None or val is False:
+        return None
+    if val is True:
+        return default
+    if isinstance(val, str) and val.strip():
+        return val.strip()
+    raise TagConfigError(f"entry {idx} ({tag}): '{key}' must be true or a sensor name")
 
 
 def parse_tags(text: str | None) -> list[TagConfig]:
@@ -129,16 +191,37 @@ def parse_tags(text: str | None) -> list[TagConfig]:
         if isinstance(pulse_ms, bool) or not isinstance(pulse_ms, int) or not 0 <= pulse_ms <= 60000:
             raise TagConfigError(f"entry {idx} ({tag}): 'pulse_ms' must be 0-60000")
 
+        unit = str(item["unit"]) if item.get("unit") is not None else None
+        device_class, state_class = _infer_classes(
+            unit,
+            item.get("device_class"),
+            item.get("state_class"),
+            device_class_given="device_class" in item,
+            state_class_given="state_class" in item,
+        )
+
+        energy_name = _energy_name(item, "energy", f"{item.get('name') or tag} Energy", idx, tag)
+        energy_reverse_name = _energy_name(
+            item, "energy_reverse", f"{item.get('name') or tag} Reverse Energy", idx, tag
+        )
+        if energy_name or energy_reverse_name:
+            if platform not in ("sensor", "number"):
+                raise TagConfigError(f"entry {idx} ({tag}): 'energy' only works on sensor or number tags")
+            if unit not in POWER_TO_KW:
+                raise TagConfigError(
+                    f"entry {idx} ({tag}): 'energy' needs a power unit ({', '.join(POWER_TO_KW)}), got {unit!r}"
+                )
+
         cfg = TagConfig(
             tag=tag,
             name=str(item.get("name") or tag),
             platform=platform,
-            unit=str(item["unit"]) if item.get("unit") is not None else None,
+            unit=unit,
             scale=scale,
             offset=_num(item, "offset", 0.0, idx),
             precision=precision,
-            device_class=item.get("device_class"),
-            state_class=item.get("state_class"),
+            device_class=device_class,
+            state_class=state_class,
             icon=item.get("icon"),
             min=_num(item, "min", 0.0, idx),
             max=_num(item, "max", 100.0, idx),
@@ -148,6 +231,8 @@ def parse_tags(text: str | None) -> list[TagConfig]:
             press_value=item.get("press_value", True),
             release_value=item.get("release_value", False),
             pulse_ms=pulse_ms,
+            energy_name=energy_name,
+            energy_reverse_name=energy_reverse_name,
         )
         if cfg.min > cfg.max:
             raise TagConfigError(f"entry {idx} ({tag}): 'min' is greater than 'max'")

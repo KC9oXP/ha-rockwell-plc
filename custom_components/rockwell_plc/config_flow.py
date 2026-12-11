@@ -50,6 +50,9 @@ EXAMPLE_TAGS = """# One entry per tag. Delete these examples and add your own.
 #   state_class: measurement
 # - tag: Pump1_Running
 #   platform: binary_sensor
+# - tag: Solar_Watts
+#   unit: W
+#   energy: Solar Energy   # adds a kWh total for the Energy dashboard
 """
 
 
