@@ -1,0 +1,44 @@
+name: Release asset
+
+# Builds rockwell_plc.zip from custom_components/rockwell_plc and attaches it
+# to the GitHub release. HACS installs from this zip (hacs.json: zip_release),
+# so the asset's download count on the Releases page tracks installs/updates.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)build the zip for, e.g. v0.1.4"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    name: Build and upload rockwell_plc.zip
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set manifest version from tag
+        run: |
+          VERSION="${TAG#v}"
+          jq --arg v "$VERSION" '.version = $v' custom_components/rockwell_plc/manifest.json > manifest.tmp
+          mv manifest.tmp custom_components/rockwell_plc/manifest.json
+
+      - name: Zip integration
+        run: |
+          cd custom_components/rockwell_plc
+          find . -name '__pycache__' -prune -exec rm -rf {} +
+          zip -r "$GITHUB_WORKSPACE/rockwell_plc.zip" . -x '*.pyc'
+
+      - name: Upload to release
+        run: gh release upload "$TAG" rockwell_plc.zip --clobber --repo "$GITHUB_REPOSITORY"
